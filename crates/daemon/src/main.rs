@@ -136,7 +136,11 @@ impl From<DurabilityMode> for FjallDurabilityMode {
 enum EmbeddingProviderMode {
     Deterministic,
     Disabled,
-    Vllm,
+    Local,
+    /// `vllm` remains accepted: the provider was named for it before it grew
+    /// to cover any OpenAI-compatible embedding endpoint.
+    #[value(alias = "vllm")]
+    Remote,
 }
 
 impl From<EmbeddingProviderMode> for EmbeddingProviderKind {
@@ -144,7 +148,8 @@ impl From<EmbeddingProviderMode> for EmbeddingProviderKind {
         match value {
             EmbeddingProviderMode::Deterministic => Self::Deterministic,
             EmbeddingProviderMode::Disabled => Self::Disabled,
-            EmbeddingProviderMode::Vllm => Self::Vllm,
+            EmbeddingProviderMode::Local => Self::Local,
+            EmbeddingProviderMode::Remote => Self::Remote,
         }
     }
 }

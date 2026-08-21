@@ -344,11 +344,13 @@ impl HttpRequestSpec {
     ) -> Result<Self, String> {
         let model = map_string(payload, "model")?;
         let text = map_string(payload, "text")?;
-        let kind = map_symbol(payload, "kind")?;
+        let kind = map_embedding_kind(payload, "kind")?;
         // Asymmetric models want the query side marked; the server sees only
-        // the finished string, so the prefix has to be applied here.
+        // the finished string, so the prefix has to be applied here. The
+        // wording lives in mica-runtime so the local and remote providers
+        // cannot drift apart.
         let prepared_text = if mica_runtime::is_qwen_embedding_model(&model) {
-            apply_qwen_query_prefix(&text, &kind)
+            mica_runtime::qwen_instruction_text(&text, kind)
         } else {
             text
         };
@@ -1428,14 +1430,14 @@ fn value_text(value: &Value) -> Result<String, String> {
     Err("expected string or symbol".to_owned())
 }
 
-fn map_symbol(payload: &Value, key: &str) -> Result<String, String> {
+fn map_embedding_kind(payload: &Value, key: &str) -> Result<mica_runtime::EmbeddingKind, String> {
     let Some(value) = map_get(payload, key) else {
         return Err(format!("missing {key:?}"));
     };
-    value
+    let symbol = value
         .as_symbol()
-        .and_then(|symbol| symbol.name().map(str::to_owned))
-        .ok_or_else(|| format!("{key:?} must be a symbol"))
+        .ok_or_else(|| format!("{key:?} must be a symbol"))?;
+    mica_runtime::EmbeddingKind::from_symbol(symbol)
 }
 
 /// Derives an OpenAI-style `/v1` base URL from `OLLAMA_HOST` when set. Accepts
@@ -1456,14 +1458,6 @@ fn ollama_openai_base_url() -> Option<String> {
         Some(with_scheme)
     } else {
         Some(format!("{with_scheme}/v1"))
-    }
-}
-
-fn apply_qwen_query_prefix(text: &str, kind: &str) -> String {
-    if kind == "query" {
-        format!("Instruct: Retrieve the most relevant passages for this query.\nQuery: {text}")
-    } else {
-        text.to_owned()
     }
 }
 
@@ -1814,7 +1808,7 @@ mod tests {
     }
 
     #[test]
-    fn embedding_external_request_returns_vector_from_vllm_response() {
+    fn embedding_external_request_returns_vector_from_remote_response() {
         compio::runtime::Runtime::new().unwrap().block_on(async {
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let addr = listener.local_addr().unwrap();
@@ -1883,7 +1877,7 @@ mod tests {
     }
 
     #[test]
-    fn vllm_embed_text_runs_through_daemon_external_handler() {
+    fn remote_embed_text_runs_through_daemon_external_handler() {
         compio::runtime::Runtime::new().unwrap().block_on(async {
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let addr = listener.local_addr().unwrap();
@@ -1918,7 +1912,7 @@ mod tests {
             .detach();
 
             let runner = mica_runtime::SourceRunner::new_empty_with_embedding_provider(
-                mica_runtime::EmbeddingProviderKind::Vllm,
+                mica_runtime::EmbeddingProviderKind::Remote,
             );
             let resources = mica_driver::DriverResources::new(NonZeroUsize::new(1).unwrap());
             let mut owner = mica_driver::DriverOwner::builder(resources)

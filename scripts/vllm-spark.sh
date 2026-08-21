@@ -74,7 +74,7 @@ echo "  port: $port"
 echo "  base URL: http://127.0.0.1:${port}/v1"
 echo
 echo "To point Mica at this server:"
-echo "  export MICA_SOURCE_EMBEDDING_PROVIDER=vllm"
+echo "  export MICA_SOURCE_EMBEDDING_PROVIDER=remote"
 echo "  export MICA_VLLM_BASE_URL=http://127.0.0.1:${port}/v1"
 echo
 

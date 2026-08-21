@@ -9,11 +9,20 @@ description = "Live Mica runtime environment"
 [features]
 default = ["cranelift", "fjall", "source-provider"]
 cranelift = ["mica-vm/cranelift"]
+# In-process embedding inference. Off by default: it pulls onnxruntime,
+# tokenizers, and hf-hub, which most consumers of the runtime never need.
+local-embedding = ["dep:fastembed", "dep:candle-core"]
+# Metal acceleration for the local Qwen backend. Implies local-embedding.
+metal = ["local-embedding", "fastembed/metal"]
 fjall = ["mica-relation-kernel/fjall-provider"]
 source-provider = ["dep:mica-source-provider"]
 
 [dependencies]
 base64.workspace = true
+# Must track the candle version fastembed resolves, or DType/Device are
+# different types from two crate copies.
+candle-core = { version = "0.11", optional = true }
+fastembed = { version = "5.13.4", features = ["qwen3"], optional = true }
 fast-telemetry.workspace = true
 mica-compiler.workspace = true
 mica-host-protocol.workspace = true

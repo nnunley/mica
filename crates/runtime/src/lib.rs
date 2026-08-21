@@ -27,6 +27,7 @@ mod vm_tests;
 
 pub use embedding::{
     EmbeddingKind, EmbeddingProvider, EmbeddingProviderKind, is_qwen_embedding_model,
+    qwen_instruction_text,
 };
 pub use json::{JsonValueError, float_to_literal, value_from_json_text};
 #[cfg(feature = "fjall")]

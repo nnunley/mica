@@ -40,7 +40,9 @@ micac --filein apps/broken.mica --check --format json
 - `--force`: overwrite an existing store directory.
 - `--format human|json`: output format for success and error reporting.
 - `--durability relaxed|strict`: Fjall commit durability mode.
-- `--embedding-provider deterministic|disabled|vllm`: embedding provider for compile-time
+- `--embedding-provider deterministic|disabled|local|remote`: embedding provider for compile-time
+  (`vllm` is still accepted as an alias for `remote`; `local` needs mica-runtime built
+  with the `local-embedding` feature)
   operations.
 
 ## Role In Mica

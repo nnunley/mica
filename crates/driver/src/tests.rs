@@ -455,7 +455,7 @@ fn missing_external_stream_handler_delivers_an_error_event() {
 }
 
 #[test]
-fn vllm_embed_text_suspends_as_embedding_external_request() {
+fn remote_embed_text_suspends_as_embedding_external_request() {
     crate::test_support::run(async {
         let handler = Arc::new(|_, request: mica_runtime::ExternalRequest| {
             Box::pin(async move {
@@ -479,7 +479,7 @@ fn vllm_embed_text_suspends_as_embedding_external_request() {
                 ])
             }) as crate::types::ExternalRequestFuture
         });
-        let runner = SourceRunner::new_empty_with_embedding_provider(EmbeddingProviderKind::Vllm);
+        let runner = SourceRunner::new_empty_with_embedding_provider(EmbeddingProviderKind::Remote);
         let driver = CompioTaskDriver::spawn_with_workers_and_external_handler(
             runner,
             TEST_WORKERS,
@@ -1290,7 +1290,7 @@ fn mica_query_host_request_runs_read_only_query_and_resumes_task() {
 }
 
 #[test]
-fn root_startup_source_can_resume_vllm_embed_text() {
+fn root_startup_source_can_resume_remote_embed_text() {
     crate::test_support::run(async {
         let handler = Arc::new(|_, request: mica_runtime::ExternalRequest| {
             Box::pin(async move {
@@ -1298,7 +1298,7 @@ fn root_startup_source_can_resume_vllm_embed_text() {
                 Value::list([Value::float(1.0).unwrap(), Value::float(0.0).unwrap()])
             }) as crate::types::ExternalRequestFuture
         });
-        let runner = SourceRunner::new_empty_with_embedding_provider(EmbeddingProviderKind::Vllm);
+        let runner = SourceRunner::new_empty_with_embedding_provider(EmbeddingProviderKind::Remote);
         let driver = CompioTaskDriver::spawn_with_workers_and_external_handler(
             runner,
             TEST_WORKERS,
