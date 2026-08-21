@@ -86,6 +86,101 @@ make_relation(:Correction, 1)
 make_functional_relation(:CorrectionOf, 2, [0])
 make_functional_relation(:CorrectionText, 2, [0])
 
+// ---------------------------------------------------------------------------
+// Graph layer: entities, mentions, relationships, claims, communities, reports.
+//
+// This vocabulary lets extraction tasks turn TextUnits into a programmable
+// knowledge graph. Each fact carries provenance (`DerivedBy`) so corrections
+// and re-runs are first-class. Authority hooks mirror `CanRetrieveSubject` so
+// applications can scope what is visible to each actor.
+// ---------------------------------------------------------------------------
+
+make_identity(:retrieval/entity)
+make_identity(:retrieval/mention)
+make_identity(:retrieval/relationship)
+make_identity(:retrieval/claim)
+make_identity(:retrieval/community)
+make_identity(:retrieval/community_report)
+make_identity(:retrieval/report_finding)
+make_identity(:retrieval/extraction_run)
+
+// An extraction run identifies the task that produced a batch of derived facts.
+// Recording the model, prompt, and source text unit lets corrections target a
+// specific run without disturbing facts asserted by other runs.
+make_relation(:ExtractionRun, 1)
+make_functional_relation(:ExtractionRunModel, 2, [0])
+make_functional_relation(:ExtractionRunPrompt, 2, [0])
+make_functional_relation(:ExtractionRunUnit, 2, [0])
+make_functional_relation(:ExtractionRunStatus, 2, [0])
+
+make_relation(:Entity, 1)
+make_functional_relation(:EntityName, 2, [0])
+make_functional_relation(:EntityKind, 2, [0])
+make_functional_relation(:EntityDescription, 2, [0])
+make_functional_relation(:EntityDerivedBy, 2, [0])
+// Surface variants link verbatim strings observed in text to a canonical entity.
+make_relation(:EntityResolution, 2)
+
+make_relation(:Mention, 1)
+make_functional_relation(:MentionOf, 2, [0])
+make_functional_relation(:MentionInTextUnit, 2, [0])
+make_functional_relation(:MentionSurfaceText, 2, [0])
+make_functional_relation(:MentionStartOffset, 2, [0])
+make_functional_relation(:MentionEndOffset, 2, [0])
+make_functional_relation(:MentionDerivedBy, 2, [0])
+
+make_relation(:Relationship, 1)
+make_functional_relation(:RelationshipKind, 2, [0])
+make_functional_relation(:RelationshipSource, 2, [0])
+make_functional_relation(:RelationshipTarget, 2, [0])
+make_functional_relation(:RelationshipDescription, 2, [0])
+make_functional_relation(:RelationshipDerivedBy, 2, [0])
+// Each relationship cites the mentions (and through them text units) that
+// support it. Multiple evidence rows are allowed.
+make_relation(:RelationshipEvidence, 2)
+
+make_relation(:Claim, 1)
+make_functional_relation(:ClaimSubject, 2, [0])
+make_functional_relation(:ClaimText, 2, [0])
+make_functional_relation(:ClaimKind, 2, [0])
+make_functional_relation(:ClaimConfidence, 2, [0])
+make_functional_relation(:ClaimDerivedBy, 2, [0])
+make_relation(:ClaimEvidence, 2)
+
+make_relation(:Community, 1)
+make_functional_relation(:CommunityTitle, 2, [0])
+make_functional_relation(:CommunityLevel, 2, [0])
+make_functional_relation(:CommunityParent, 2, [0])
+make_functional_relation(:CommunityDerivedBy, 2, [0])
+make_relation(:CommunityMember, 2)
+make_relation(:CommunityRelationship, 2)
+
+make_relation(:CommunityReport, 1)
+make_functional_relation(:ReportForCommunity, 2, [0])
+make_functional_relation(:ReportSummary, 2, [0])
+make_functional_relation(:ReportDerivedBy, 2, [0])
+make_relation(:ReportFinding, 2)
+make_functional_relation(:FindingText, 2, [0])
+make_functional_relation(:FindingImportance, 2, [0])
+make_relation(:FindingEvidence, 2)
+
+// Authority hooks. Applications must define who may see each derived subject
+// before UI panels or retrieval verbs surface them.
+make_relation(:CanUseEntity, 2)
+make_relation(:CanUseRelationship, 2)
+make_relation(:CanUseClaim, 2)
+make_relation(:CanUseCommunity, 2)
+make_relation(:CanUseReport, 2)
+
+// Staleness signals so corrections and reruns can invalidate downstream facts
+// without immediate deletion. A renamed entity, for example, marks dependent
+// reports for refresh while preserving the audit trail.
+make_relation(:EntityRefreshNeeded, 1)
+make_relation(:RelationshipRefreshNeeded, 1)
+make_relation(:ClaimRefreshNeeded, 1)
+make_relation(:CommunityRefreshNeeded, 1)
+make_relation(:ReportRefreshNeeded, 1)
+
 verb retrieval/question_value(actor, question_text @ #string, index, limit, model @ #string)
   return frob(#retrieval/question, {:actor -> actor, :index -> index, :limit -> limit, :model -> model, :text -> question_text})
 end
