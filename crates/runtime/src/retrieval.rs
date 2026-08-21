@@ -257,7 +257,12 @@ mod tests {
     struct ConstantEmbeddingProvider;
 
     impl crate::embedding::EmbeddingProvider for ConstantEmbeddingProvider {
-        fn embed_text(&self, model: &str, text: &str) -> Result<Vec<f64>, String> {
+        fn embed_text(
+            &self,
+            model: &str,
+            text: &str,
+            _kind: crate::embedding::EmbeddingKind,
+        ) -> Result<Vec<f64>, String> {
             Ok(vec![model.len() as f64, text.len() as f64])
         }
     }

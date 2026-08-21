@@ -162,7 +162,7 @@ verb ensure_subject_embedding(actor, index, subject, text @ #string, model @ #st
   end
 
   let embedding = frob(#retrieval/embedding, {:index -> index, :model -> model, :subject -> subject, :text -> text})
-  let vector = embed_text(model, text)
+  let vector = embed_text(model, text, :document)
 
   retract IndexEntryEmbedding(index, subject, model, _)
   retract IndexEntrySourceText(index, subject, model, _)
@@ -199,7 +199,7 @@ verb retrieve_context(actor, index, question_text @ #string, limit, model @ #str
   plan.planKind = "nearest_embedding"
   plan.planModel = model
 
-  let query_embedding = embed_text(model, question_text)
+  let query_embedding = embed_text(model, question_text, :query)
   let contexts = []
   for found in NearestEmbedding(index, query_embedding, limit, ?subject, ?score, ?snapshot_version)
     let subject = found[:subject]

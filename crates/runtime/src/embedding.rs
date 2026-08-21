@@ -4,7 +4,43 @@ use mica_vm::{Builtin, BuiltinContext, RuntimeError};
 use std::sync::Arc;
 
 pub trait EmbeddingProvider: Send + Sync {
-    fn embed_text(&self, model: &str, text: &str) -> Result<Vec<f64>, String>;
+    fn embed_text(&self, model: &str, text: &str, kind: EmbeddingKind) -> Result<Vec<f64>, String>;
+}
+
+/// Whether a piece of text is being embedded as a search query or as a corpus
+/// document. Asymmetric embedding models encode the two differently, so the
+/// caller has to say which it means.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum EmbeddingKind {
+    Query,
+    Document,
+}
+
+impl EmbeddingKind {
+    pub fn from_symbol(symbol: Symbol) -> Result<Self, String> {
+        match symbol.name() {
+            Some("query") => Ok(Self::Query),
+            Some("document") => Ok(Self::Document),
+            Some(other) => Err(format!(
+                "embedding kind must be :query or :document, got :{other}"
+            )),
+            None => Err("embedding kind symbol is not interned".to_owned()),
+        }
+    }
+}
+
+/// Qwen3 embedding models expect queries to carry an instruction prefix and
+/// documents to be embedded bare. Detecting the family by name is crude, but it
+/// is all the OpenAI-compatible embedding wire format gives us.
+pub fn is_qwen_embedding_model(model: &str) -> bool {
+    let lower = model.to_ascii_lowercase();
+    if lower.starts_with("qwen") {
+        return true;
+    }
+    if let Some(suffix) = lower.split('/').next_back() {
+        return suffix.starts_with("qwen");
+    }
+    false
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -18,7 +54,12 @@ pub enum EmbeddingProviderKind {
 pub struct DeterministicEmbeddingProvider;
 
 impl EmbeddingProvider for DeterministicEmbeddingProvider {
-    fn embed_text(&self, _model: &str, text: &str) -> Result<Vec<f64>, String> {
+    fn embed_text(
+        &self,
+        _model: &str,
+        text: &str,
+        _kind: EmbeddingKind,
+    ) -> Result<Vec<f64>, String> {
         const DIMENSIONS: usize = 8;
         let mut buckets = [0.0f64; DIMENSIONS];
         for (index, ch) in text.chars().enumerate() {
@@ -45,7 +86,12 @@ impl EmbeddingProvider for DeterministicEmbeddingProvider {
 pub struct DisabledEmbeddingProvider;
 
 impl EmbeddingProvider for DisabledEmbeddingProvider {
-    fn embed_text(&self, model: &str, _text: &str) -> Result<Vec<f64>, String> {
+    fn embed_text(
+        &self,
+        model: &str,
+        _text: &str,
+        _kind: EmbeddingKind,
+    ) -> Result<Vec<f64>, String> {
         Err(format!(
             "embedding provider is disabled; cannot embed with model {model:?}"
         ))
@@ -55,7 +101,12 @@ impl EmbeddingProvider for DisabledEmbeddingProvider {
 pub struct RemoteEmbeddingProvider;
 
 impl EmbeddingProvider for RemoteEmbeddingProvider {
-    fn embed_text(&self, model: &str, text: &str) -> Result<Vec<f64>, String> {
+    fn embed_text(
+        &self,
+        model: &str,
+        text: &str,
+        _kind: EmbeddingKind,
+    ) -> Result<Vec<f64>, String> {
         Err(format!(
             "remote embedding provider requires host request execution; cannot synchronously embed text with model {model:?} and text length {}",
             text.len()
@@ -82,7 +133,11 @@ pub fn host_request_functions(kind: EmbeddingProviderKind) -> Vec<(String, HostR
             "embed_text".to_owned(),
             HostRequestFunction {
                 service: Symbol::intern("embedding"),
-                payload_fields: vec![Symbol::intern("model"), Symbol::intern("text")],
+                payload_fields: vec![
+                    Symbol::intern("model"),
+                    Symbol::intern("text"),
+                    Symbol::intern("kind"),
+                ],
                 timeout: None,
             },
         )],
@@ -105,10 +160,10 @@ impl Builtin for EmbedTextBuiltin {
         _context: &mut BuiltinContext<'_, '_>,
         args: &[Value],
     ) -> Result<Value, RuntimeError> {
-        if args.len() != 2 {
+        if args.len() != 3 {
             return Err(RuntimeError::InvalidBuiltinCall {
                 name: Symbol::intern("embed_text"),
-                message: "expected embed_text(model, text)".to_owned(),
+                message: "expected embed_text(model, text, kind)".to_owned(),
             });
         }
         let Some(model) = args[0].with_str(str::to_owned) else {
@@ -123,12 +178,25 @@ impl Builtin for EmbedTextBuiltin {
                 message: "embedding text must be a string".to_owned(),
             });
         };
-        let values = self.provider.embed_text(&model, &text).map_err(|message| {
+        let Some(kind_symbol) = args[2].as_symbol() else {
+            return Err(RuntimeError::InvalidBuiltinCall {
+                name: Symbol::intern("embed_text"),
+                message: "embedding kind must be :query or :document".to_owned(),
+            });
+        };
+        let kind = EmbeddingKind::from_symbol(kind_symbol).map_err(|message| {
             RuntimeError::InvalidBuiltinCall {
                 name: Symbol::intern("embed_text"),
                 message,
             }
         })?;
+        let values = self
+            .provider
+            .embed_text(&model, &text, kind)
+            .map_err(|message| RuntimeError::InvalidBuiltinCall {
+                name: Symbol::intern("embed_text"),
+                message,
+            })?;
         let mut out = Vec::with_capacity(values.len());
         for v in values {
             out.push(
@@ -144,7 +212,10 @@ impl Builtin for EmbedTextBuiltin {
 
 #[cfg(test)]
 mod tests {
-    use super::{EmbeddingProviderKind, host_request_functions};
+    use super::{
+        EmbeddingKind, EmbeddingProviderKind, host_request_functions, is_qwen_embedding_model,
+    };
+    use mica_var::Symbol;
 
     #[test]
     fn vllm_provider_registers_embed_text_host_request() {
@@ -152,5 +223,44 @@ mod tests {
         assert_eq!(functions.len(), 1);
         assert_eq!(functions[0].0, "embed_text");
         assert_eq!(functions[0].1.service.name(), Some("embedding"));
+    }
+
+    #[test]
+    fn embed_text_host_request_carries_the_kind() {
+        let functions = host_request_functions(EmbeddingProviderKind::Vllm);
+        let fields = &functions[0].1.payload_fields;
+        assert_eq!(
+            fields
+                .iter()
+                .filter_map(|field| field.name())
+                .collect::<Vec<_>>(),
+            vec!["model", "text", "kind"]
+        );
+    }
+
+    #[test]
+    fn embedding_kind_parses_query_and_document() {
+        assert_eq!(
+            EmbeddingKind::from_symbol(Symbol::intern("query")),
+            Ok(EmbeddingKind::Query)
+        );
+        assert_eq!(
+            EmbeddingKind::from_symbol(Symbol::intern("document")),
+            Ok(EmbeddingKind::Document)
+        );
+    }
+
+    #[test]
+    fn embedding_kind_rejects_other_symbols() {
+        let error = EmbeddingKind::from_symbol(Symbol::intern("passage")).unwrap_err();
+        assert!(error.contains(":passage"), "unhelpful message: {error}");
+    }
+
+    #[test]
+    fn qwen_models_are_detected_bare_and_namespaced() {
+        assert!(is_qwen_embedding_model("Qwen/Qwen3-Embedding-0.6B"));
+        assert!(is_qwen_embedding_model("qwen3-embedding"));
+        assert!(!is_qwen_embedding_model("text-embedding-3-small"));
+        assert!(!is_qwen_embedding_model("openai/text-embedding-3-small"));
     }
 }

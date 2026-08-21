@@ -216,6 +216,7 @@ impl OpenaiRequestSpec {
         let base_url = optional_map_string(payload, "base_url")?
             .or_else(|| std::env::var("MICA_OPENAI_BASE_URL").ok())
             .or_else(|| std::env::var("OPENROUTER_BASE_URL").ok())
+            .or_else(ollama_openai_base_url)
             .unwrap_or_else(|| "https://openrouter.ai/api/v1".to_owned());
         let path =
             optional_map_string(payload, "path")?.unwrap_or_else(|| "/chat/completions".to_owned());
@@ -288,6 +289,7 @@ impl OpenaiRequestSpec {
         let base_url = optional_map_string(payload, "base_url")?
             .or_else(|| std::env::var("MICA_OPENAI_BASE_URL").ok())
             .or_else(|| std::env::var("OPENROUTER_BASE_URL").ok())
+            .or_else(ollama_openai_base_url)
             .unwrap_or_else(|| "https://openrouter.ai/api/v1".to_owned());
         let path = optional_map_string(payload, "path")?.unwrap_or_else(|| default_path.to_owned());
         let url = join_url_path(&base_url, &path);
@@ -342,15 +344,24 @@ impl HttpRequestSpec {
     ) -> Result<Self, String> {
         let model = map_string(payload, "model")?;
         let text = map_string(payload, "text")?;
+        let kind = map_symbol(payload, "kind")?;
+        // Asymmetric models want the query side marked; the server sees only
+        // the finished string, so the prefix has to be applied here.
+        let prepared_text = if mica_runtime::is_qwen_embedding_model(&model) {
+            apply_qwen_query_prefix(&text, &kind)
+        } else {
+            text
+        };
         let base_url = optional_map_string(payload, "base_url")?
             .or_else(|| configured_base_url.map(str::to_owned))
             .or_else(|| std::env::var("MICA_VLLM_BASE_URL").ok())
+            .or_else(ollama_openai_base_url)
             .unwrap_or_else(|| "http://127.0.0.1:8000/v1".to_owned());
         let path =
             optional_map_string(payload, "path")?.unwrap_or_else(|| "/embeddings".to_owned());
         let url = join_url_path(&base_url, &path);
         let mut body = serde_json::json!({
-            "input": text,
+            "input": prepared_text,
             "model": model,
         });
         if let Some(truncate_prompt_tokens) = truncate_prompt_tokens()? {
@@ -1417,6 +1428,45 @@ fn value_text(value: &Value) -> Result<String, String> {
     Err("expected string or symbol".to_owned())
 }
 
+fn map_symbol(payload: &Value, key: &str) -> Result<String, String> {
+    let Some(value) = map_get(payload, key) else {
+        return Err(format!("missing {key:?}"));
+    };
+    value
+        .as_symbol()
+        .and_then(|symbol| symbol.name().map(str::to_owned))
+        .ok_or_else(|| format!("{key:?} must be a symbol"))
+}
+
+/// Derives an OpenAI-style `/v1` base URL from `OLLAMA_HOST` when set. Accepts
+/// either `http://host:port` or a bare `host:port` (matching Ollama's own client
+/// convention), and tolerates a trailing slash or an existing `/v1`.
+fn ollama_openai_base_url() -> Option<String> {
+    let raw = std::env::var("OLLAMA_HOST").ok()?;
+    let trimmed = raw.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        return None;
+    }
+    let with_scheme = if trimmed.contains("://") {
+        trimmed.to_owned()
+    } else {
+        format!("http://{trimmed}")
+    };
+    if with_scheme.ends_with("/v1") {
+        Some(with_scheme)
+    } else {
+        Some(format!("{with_scheme}/v1"))
+    }
+}
+
+fn apply_qwen_query_prefix(text: &str, kind: &str) -> String {
+    if kind == "query" {
+        format!("Instruct: Retrieve the most relevant passages for this query.\nQuery: {text}")
+    } else {
+        text.to_owned()
+    }
+}
+
 fn map_get(payload: &Value, key: &str) -> Option<Value> {
     payload.map_get(&Value::symbol(Symbol::intern(key)))
 }
@@ -1813,6 +1863,10 @@ mod tests {
                         Value::symbol(Symbol::intern("text")),
                         Value::string("red brass lamp"),
                     ),
+                    (
+                        Value::symbol(Symbol::intern("kind")),
+                        Value::symbol(Symbol::intern("query")),
+                    ),
                 ]),
                 timeout_millis: None,
             };
@@ -1875,7 +1929,8 @@ mod tests {
                 .build()
                 .unwrap();
             let mut event_pump = owner.take_event_pump().unwrap();
-            let source = "return embed_text(\"source-workspace\", \"red brass lamp\")".to_owned();
+            let source =
+                "return embed_text(\"source-workspace\", \"red brass lamp\", :query)".to_owned();
             let invocation = owner.administrator().evaluate(source).await.unwrap();
             assert!(matches!(
                 invocation.initial_report().outcome,

@@ -489,7 +489,7 @@ fn vllm_embed_text_suspends_as_embedding_external_request() {
         let submitted = driver
             .submit_source(
                 endpoint(33),
-                root_source("return embed_text(\"source-workspace\", \"red brass lamp\")"),
+                root_source("return embed_text(\"source-workspace\", \"red brass lamp\", :query)"),
             )
             .await
             .unwrap();
@@ -1307,7 +1307,7 @@ fn root_startup_source_can_resume_vllm_embed_text() {
         .unwrap();
         let report = driver
             .submit_root_source_report(
-                "return embed_text(\"source-workspace\", \"lamp\")".to_owned(),
+                "return embed_text(\"source-workspace\", \"lamp\", :query)".to_owned(),
             )
             .await
             .unwrap();
